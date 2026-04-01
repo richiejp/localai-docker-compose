@@ -1,0 +1,32 @@
+# Volume data (models, backends, generated content, databases, etc.)
+# Directory structure preserved via .gitkeep files for correct permissions on clone
+volumes/**
+!volumes/**/
+!volumes/**/.gitkeep
+
+# Machine-specific Caddy config (copy Caddyfile.example and edit)
+Caddyfile.local
+
+# Environment variables (copy .env.example and edit)
+.env
+
+# Claude Code
+.claude/
+
+# Shell config / dotfiles
+.bashrc
+.bash_profile
+.profile
+.zprofile
+.zshrc
+.ripgreprc
+.gitconfig
+.gitmodules
+.mcp.json
+
+# OS / editor
+.DS_Store
+*.swp
+*~
+.idea
+.vscode

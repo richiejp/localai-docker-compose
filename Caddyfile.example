@@ -1,0 +1,5 @@
+# Replace YOUR_HOSTNAME with your machine's hostname
+YOUR_HOSTNAME:8443, YOUR_HOSTNAME.lan:8443 {
+	tls internal
+	reverse_proxy localai:8080
+}

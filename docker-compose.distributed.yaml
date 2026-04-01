@@ -1,0 +1,141 @@
+# Docker Compose for LocalAI Distributed Mode
+#
+# Two profiles:
+#   local  - full stack on this machine (postgres, nats, frontend, caddy, GPU worker)
+#   remote - GPU worker only, connecting to frontend on a remote machine
+#
+# Usage:
+#   docker compose -f docker-compose.distributed.yaml --profile local up
+#   docker compose -f docker-compose.distributed.yaml --profile remote up
+
+services:
+  postgres:
+    profiles: ["local"]
+    image: quay.io/mudler/localrecall:v0.5.5-postgresql
+    environment:
+      POSTGRES_DB: localai
+      POSTGRES_USER: localai
+      POSTGRES_PASSWORD: localai
+    volumes:
+      - ./volumes/postgres:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U localai"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  nats:
+    profiles: ["local"]
+    image: nats:2-alpine
+    ports:
+      - "4222:4222"
+      - "8222:8222"
+    command: ["--js", "-m", "8222"]
+
+  localai:
+    profiles: ["local"]
+    image: local-ai
+    user: "1000:100"
+    ports:
+      - "8081:8080"
+    environment:
+      LOCALAI_DISTRIBUTED: "true"
+      LOCALAI_NATS_URL: "nats://nats:4222"
+      LOCALAI_AGENT_POOL_EMBEDDING_MODEL: granite-embedding-107m-multilingual
+      LOCALAI_AGENT_POOL_VECTOR_ENGINE: postgres
+      LOCALAI_AGENT_POOL_DATABASE_URL: "postgresql://localai:localai@postgres:5432/localai?sslmode=disable"
+      LOCALAI_MEMORY_RECLAIMER: "false"
+      LOCALAI_SINGLE_ACTIVE_BACKEND: "false"
+      LOCALAI_ENABLE_TRACING: "true"
+      LOCALAI_TRACING_MAX_ITEMS: "32"
+      DEBUG: "true"
+      MODELS_PATH: /models
+    volumes:
+      - ./volumes/models:/models
+      - ./volumes/backends:/backends
+      - ./volumes/content:/tmp/generated/content
+      - ./volumes/data:/data
+      - ./volumes/configuration:/configuration
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/readyz"]
+      interval: 60s
+      timeout: 10m
+      retries: 120
+
+  caddy:
+    profiles: ["local"]
+    image: caddy:2
+    user: "1000:100"
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
+
+  worker-local:
+    profiles: ["local"]
+    image: local-ai
+    user: "1000:100"
+    command:
+      - worker
+    environment:
+      LOCALAI_SERVE_ADDR: "0.0.0.0:50051"
+      LOCALAI_ADVERTISE_ADDR: "worker-local:50051"
+      LOCALAI_ADVERTISE_HTTP_ADDR: "worker-local:50050"
+      LOCALAI_REGISTER_TO: "http://localai:8080"
+      LOCALAI_NODE_NAME: "worker-local"
+      LOCALAI_NATS_URL: "nats://nats:4222"
+      LOCALAI_HEARTBEAT_INTERVAL: "10s"
+      MODELS_PATH: /models
+      DEBUG: "true"
+    volumes:
+      # Shared with frontend - avoids gRPC file transfer overhead
+      - ./volumes/models:/models
+    depends_on:
+      localai:
+        condition: service_started
+      nats:
+        condition: service_started
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: cdi
+              device_ids:
+                - nvidia.com/gpu=all
+              capabilities: [gpu]
+
+  worker-remote:
+    profiles: ["remote"]
+    image: local-ai
+    user: "1000:100"
+    network_mode: host
+    command:
+      - worker
+    environment:
+      LOCALAI_SERVE_ADDR: "0.0.0.0:50051"
+      LOCALAI_ADVERTISE_ADDR: "${HOSTNAME}:50051"
+      LOCALAI_ADVERTISE_HTTP_ADDR: "${HOSTNAME}:50050"
+      LOCALAI_REGISTER_TO: "${FRONTEND_URL}"
+      LOCALAI_NODE_NAME: "${HOSTNAME}"
+      LOCALAI_NATS_URL: "${FRONTEND_NATS_URL}"
+      LOCALAI_HEARTBEAT_INTERVAL: "10s"
+      MODELS_PATH: /models
+      DEBUG: "true"
+    volumes:
+      - ./volumes/models:/models
+      - ./volumes/backends:/backends
+      - ./volumes/staging:/staging
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: cdi
+              device_ids:
+                - nvidia.com/gpu=all
+              capabilities: [gpu]

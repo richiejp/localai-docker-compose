@@ -1,0 +1,44 @@
+services:
+  localai:
+    image: local-ai
+    user: "1000:100"
+    command:
+    healthcheck:
+      test: ["CMD", "curl", "-f", "http://localhost:8080/readyz"]
+      interval: 60s
+      timeout: 10m
+      retries: 120
+    ports:
+      - 8081:8080
+    environment:
+      - LOCALAI_MEMORY_RECLAIMER=false
+      - LOCALAI_SINGLE_ACTIVE_BACKEND=false
+      - LOCALAI_ENABLE_TRACING=true
+      - LOCALAI_TRACING_MAX_ITEMS=32
+      # - LOCALAI_AUTH=true
+      # - LOCALAI_GALLERIES=[{"name":"local", "url":"file:///models/gallery/index.yaml"}]
+      - DEBUG=true
+    volumes:
+      - ./volumes/models:/models
+      - ./volumes/backends:/backends
+      - ./volumes/content:/tmp/generated/content
+      - ./volumes/data:/data
+      - ./volumes/configuration:/configuration
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: cdi
+              device_ids:
+                - nvidia.com/gpu=all
+              capabilities: [gpu]
+
+  # Caddy gives us HTTPS which is needed for WebRTC on the Talk page
+  caddy:
+    image: caddy:2
+    user: "1000:100"
+    ports:
+      - "8443:8443"
+    volumes:
+      - ./Caddyfile.local:/etc/caddy/Caddyfile
+    command: caddy run --config /etc/caddy/Caddyfile --adapter caddyfile
